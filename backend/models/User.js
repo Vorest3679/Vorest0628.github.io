@@ -61,6 +61,11 @@ const userSchema = new mongoose.Schema({
   isActive: {
     type: Boolean,
     default: true
+  },
+  // 最近一次修改密码的时间（用于使改密前签发的 JWT 失效）
+  passwordChangedAt: {
+    type: Date,
+    default: null
   }
 }, {
   timestamps: true
