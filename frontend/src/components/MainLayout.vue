@@ -342,8 +342,10 @@ body {
   width: 100%;
   height: 100%;
   z-index: -3;
+  /* 用相对路径引用 src 下的资源，构建时会带上内容 hash，
+     换图后文件名随之变化，不会再被浏览器缓存住旧图。 */
   background:
-    url('/assets/scenery-bg.webp'),
+    url('../assets/image/scenery-bg.webp'),
     linear-gradient(180deg, #b8e8ff 0%, #e8f8ff 52%, #f6fcff 100%);
   background-size: cover;
   background-position: center center;
