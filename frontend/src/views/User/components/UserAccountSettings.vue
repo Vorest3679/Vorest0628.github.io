@@ -90,87 +90,12 @@
               <button
                 type="button"
                 class="forgot-btn"
-                @click="showResetPassword = true"
+                @click="handleForgotPassword"
               >
                 忘记密码？
               </button>
             </div>
           </form>
-        </div>
-      </div>
-
-      <!-- 密码重置模态框 -->
-      <div
-        v-if="showResetPassword"
-        class="modal-overlay"
-        @click="closeResetPassword"
-      >
-        <div
-          class="modal-content"
-          @click.stop
-        >
-          <div class="modal-header">
-            <h3>重置密码</h3>
-            <button
-              class="close-btn"
-              @click="closeResetPassword"
-            >
-              ✕
-            </button>
-          </div>
-          <div class="modal-body">
-            <form @submit.prevent="resetPassword">
-              <div class="form-group">
-                <label>邮箱地址</label>
-                <input
-                  v-model="resetForm.email"
-                  type="email"
-                  required
-                  placeholder="输入您的邮箱地址"
-                >
-              </div>
-              <div class="form-group">
-                <label>新密码</label>
-                <input
-                  v-model="resetForm.newPassword"
-                  type="password"
-                  required
-                  minlength="6"
-                >
-                <small>密码至少6位</small>
-              </div>
-              <div class="form-group">
-                <label>确认新密码</label>
-                <input
-                  v-model="resetForm.confirmPassword"
-                  type="password"
-                  required
-                >
-                <small
-                  v-if="resetForm.newPassword && resetForm.confirmPassword && resetForm.newPassword !== resetForm.confirmPassword"
-                  class="error"
-                >
-                  两次输入的密码不一致
-                </small>
-              </div>
-              <div class="form-actions">
-                <button
-                  type="button"
-                  class="cancel-btn"
-                  @click="closeResetPassword"
-                >
-                  取消
-                </button>
-                <button
-                  type="submit"
-                  class="save-btn"
-                  :disabled="resetLoading || !canResetPassword"
-                >
-                  {{ resetLoading ? '重置中...' : '重置密码' }}
-                </button>
-              </div>
-            </form>
-          </div>
         </div>
       </div>
     </div>
@@ -195,16 +120,8 @@ const passwordForm = ref({
   confirmPassword: ''
 })
 
-const resetForm = ref({
-  email: '',
-  newPassword: '',
-  confirmPassword: ''
-})
-
 const profileLoading = ref(false)
 const passwordLoading = ref(false)
-const showResetPassword = ref(false)
-const resetLoading = ref(false)
 
 const canChangePassword = computed(() => {
   return passwordForm.value.currentPassword && 
@@ -212,14 +129,6 @@ const canChangePassword = computed(() => {
          passwordForm.value.confirmPassword &&
          passwordForm.value.newPassword === passwordForm.value.confirmPassword &&
          passwordForm.value.newPassword.length >= 6
-})
-
-const canResetPassword = computed(() => {
-  return resetForm.value.email &&
-         resetForm.value.newPassword &&
-         resetForm.value.confirmPassword &&
-         resetForm.value.newPassword === resetForm.value.confirmPassword &&
-         resetForm.value.newPassword.length >= 6
 })
 
 // 加载用户数据
@@ -285,33 +194,9 @@ const changePassword = async () => {
   }
 }
 
-// 重置密码
-const resetPassword = async () => {
-  resetLoading.value = true
-  try {
-    const response = await userApi.resetPassword(resetForm.value)
-    if (response.success) {
-      alert('密码重置成功！请检查您的邮箱，并使用新密码登录。')
-      // 清空表单
-      resetForm.value = {
-        email: '',
-        newPassword: '',
-        confirmPassword: ''
-      }
-    } else {
-      throw new Error(response.message || '重置失败')
-    }
-  } catch (error) {
-    console.error('重置密码失败:', error)
-    const errorMessage = error.response?.data?.message || error.message || '重置密码失败，请重试'
-    alert('重置密码失败：' + errorMessage)
-  } finally {
-    resetLoading.value = false
-  }
-}
-
-const closeResetPassword = () => {
-  showResetPassword.value = false
+// 忘记密码：未接入安全的邮箱验证找回前，仅作提示，不在前端收集密码调用无验证重置接口
+const handleForgotPassword = () => {
+  alert('目前暂未开放邮箱自助找回密码功能。请联系站长协助重置密码。')
 }
 
 onMounted(() => {
@@ -459,76 +344,6 @@ onMounted(() => {
 .forgot-btn:hover {
   color: #2bb8c4;
 }
-
-/* 模态框样式 */
-.modal-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0,0,0,0.5);
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  z-index: 1000;
-}
-
-.modal-content {
-  background: white;
-  border-radius: 12px;
-  width: 90%;
-  max-width: 500px;
-  max-height: 80vh;
-  overflow-y: auto;
-}
-
-.modal-header {
-  padding: 20px;
-  border-bottom: 1px solid #e9ecef;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.modal-header h3 {
-  margin: 0;
-  color: #333;
-}
-
-.close-btn {
-  background: none;
-  border: none;
-  font-size: 1.5rem;
-  cursor: pointer;
-  color: #666;
-}
-
-.close-btn:hover {
-  color: #333;
-}
-
-.modal-body {
-  padding: 20px;
-}
-
-.cancel-btn {
-  background: #6c757d;
-  color: white;
-  border: none;
-  padding: 12px 24px;
-  border-radius: 8px;
-  cursor: pointer;
-  font-weight: 500;
-  font-size: 1rem;
-  transition: all 0.3s ease;
-}
-
-.cancel-btn:hover {
-  background: #5a6268;
-}
-
-
 
 @media (max-width: 768px) {
   .user-account-settings {

@@ -1,7 +1,20 @@
 const express = require('express')
 const router = express.Router()
 const authController = require('../controllers/authController')
-const { auth } = require('../middleware/auth')
+const { auth, checkRole } = require('../middleware/auth')
+const { createRateLimiter } = require('../middleware/rateLimit')
+
+const loginRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  message: '登录尝试过于频繁，请15分钟后再试'
+})
+
+const registerRateLimiter = createRateLimiter({
+  windowMs: 60 * 60 * 1000,
+  max: 10,
+  message: '注册请求过于频繁，请稍后再试'
+})
 
 /**
  * 用户认证路由配置
@@ -17,15 +30,15 @@ const { auth } = require('../middleware/auth')
  * - 管理员获取AI API配置
  */
 // 注册新用户
-router.post('/register', authController.register)
+router.post('/register', registerRateLimiter, authController.register)
 
 // 用户登录
-router.post('/login', authController.login)
+router.post('/login', loginRateLimiter, authController.login)
 
 // 获取当前用户信息（需要认证）
 router.get('/me', auth, authController.getCurrentUser)
 
 // 获取 AI 配置（仅限管理员）
-router.get('/ai-config', auth, authController.getAiConfig)
+router.get('/ai-config', auth, checkRole('admin'), authController.getAiConfig)
 
 module.exports = router 

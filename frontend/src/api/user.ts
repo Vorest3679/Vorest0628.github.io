@@ -17,7 +17,6 @@ updateMyRecommendation 更新用户推荐
 deleteMyRecommendation 删除用户推荐
 updateProfile 更新用户资料
 changePassword 修改密码
-resetPassword 重置密码（通过邮箱）
 */
 
 /**
@@ -53,15 +52,6 @@ export interface RecommendationData {
   url?: string
   category: string
   isPublic: boolean
-}
-
-/**
- * 密码重置数据（通过邮箱）
- */
-export interface EmailPasswordResetData {
-  email: string
-  newPassword: string
-  confirmPassword: string
 }
 
 /**
@@ -129,13 +119,6 @@ export const userApi = {
    */
   changePassword(data: PasswordChangeData): Promise<{ success: boolean; message: string }> {
     return apiService.put<{ success: boolean; message: string }>('/user/password', data)
-  },
-
-  /**
-   * 重置密码（通过邮箱）
-   */
-  resetPassword(data: EmailPasswordResetData): Promise<{ success: boolean; message: string }> {
-    return apiService.post<{ success: boolean; message: string }>('/user/reset-password', data)
   }
 }
 

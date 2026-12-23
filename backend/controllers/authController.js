@@ -23,9 +23,24 @@ exports.register = async (req, res, next) => {
   try {
     const { username, email, password } = req.body
 
+    if (typeof username !== 'string' || typeof email !== 'string' || typeof password !== 'string') {
+      throw new ApiError(400, '请提供有效的用户名、邮箱和密码')
+    }
+    const trimmedUsername = username.trim()
+    const normalizedEmail = email.trim().toLowerCase()
+    if (trimmedUsername.length < 3 || trimmedUsername.length > 20) {
+      throw new ApiError(400, '用户名长度需在3-20个字符之间')
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      throw new ApiError(400, '邮箱格式不正确')
+    }
+    if (password.length < 6 || password.length > 72) {
+      throw new ApiError(400, '密码长度需在6-72位之间')
+    }
+
     // 检查用户是否已存在
     const existingUser = await User.findOne({ 
-      $or: [{ email }, { username }] 
+      $or: [{ email: normalizedEmail }, { username: trimmedUsername }] 
     })
     
     if (existingUser) {
@@ -34,8 +49,8 @@ exports.register = async (req, res, next) => {
 
     // 创建新用户
     const user = await User.create({
-      username,
-      email,
+      username: trimmedUsername,
+      email: normalizedEmail,
       password
     })
 
@@ -65,12 +80,16 @@ exports.login = async (req, res, next) => {
   try {
     const { email, username, password } = req.body
 
-    // 构建查询条件：支持用户名或邮箱登录
+    // 构建查询条件：支持用户名或邮箱登录（严格类型检查，防 NoSQL 操作符注入）
+    if (typeof password !== 'string' || !password) {
+      throw new ApiError(400, '请提供密码')
+    }
+
     let query = {}
-    if (email) {
-      query.email = email
-    } else if (username) {
-      query.username = username
+    if (typeof email === 'string' && email.trim()) {
+      query.email = email.trim().toLowerCase()
+    } else if (typeof username === 'string' && username.trim()) {
+      query.username = username.trim()
     } else {
       throw new ApiError(400, '请提供用户名或邮箱')
     }

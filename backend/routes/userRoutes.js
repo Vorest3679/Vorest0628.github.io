@@ -3,6 +3,7 @@ const router = express.Router()
 const Comment = require('../models/Comment')
 const User = require('../models/User')
 const { auth } = require('../middleware/auth')
+const { createRateLimiter } = require('../middleware/rateLimit')
 const { ApiError } = require('../utils/error')
 const bcrypt = require('bcryptjs')
 
@@ -13,7 +14,6 @@ const bcrypt = require('bcryptjs')
  * /api/users/stats 获取当前用户统计数据 get (需要认证)
  * /api/users/profile 更新用户资料 put (需要认证)
  * /api/users/password 修改密码 put (需要认证)
- * /api/users/reset-password 重置密码 post (不需要认证)
  * 用户评论管理：
  * /api/users/comments 获取当前用户的评论 get (需要认证)
  * /api/users/comments/:id 更新用户评论 put (需要认证)
@@ -112,17 +112,23 @@ router.put('/profile', auth, async (req, res, next) => {
 })
 
 // 修改密码
-router.put('/password', auth, async (req, res, next) => {
+const changePasswordRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  message: '密码修改尝试过于频繁，请稍后再试'
+})
+
+router.put('/password', auth, changePasswordRateLimiter, async (req, res, next) => {
   try {
     const userId = req.user.id
     const { currentPassword, newPassword } = req.body
 
-    if (!currentPassword || !newPassword) {
+    if (!currentPassword || !newPassword || typeof currentPassword !== 'string' || typeof newPassword !== 'string') {
       throw new ApiError(400, '请提供当前密码和新密码')
     }
 
-    if (newPassword.length < 6) {
-      throw new ApiError(400, '新密码长度至少为6位')
+    if (newPassword.length < 6 || newPassword.length > 72) {
+      throw new ApiError(400, '新密码长度需在6-72位之间')
     }
 
     // 获取用户信息（包含密码）
@@ -147,9 +153,10 @@ router.put('/password', auth, async (req, res, next) => {
     const saltRounds = 10
     const hashedNewPassword = await bcrypt.hash(newPassword, saltRounds)
 
-    // 更新密码
+    // 更新密码（记录改密时间，使此前签发的 JWT 失效）
     await User.findByIdAndUpdate(userId, { 
-      password: hashedNewPassword 
+      password: hashedNewPassword,
+      passwordChangedAt: new Date()
     })
 
     res.json({
@@ -161,57 +168,8 @@ router.put('/password', auth, async (req, res, next) => {
   }
 })
 
-// 重置密码（通过邮箱验证）
-router.post('/reset-password', async (req, res, next) => {
-  try {
-    const { email, newPassword, confirmPassword } = req.body
-
-    if (!email || !newPassword || !confirmPassword) {
-      throw new ApiError(400, '请提供邮箱地址和新密码')
-    }
-
-    if (newPassword !== confirmPassword) {
-      throw new ApiError(400, '两次输入的密码不一致')
-    }
-
-    if (newPassword.length < 6) {
-      throw new ApiError(400, '新密码长度至少为6位')
-    }
-
-    // 验证邮箱格式
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      throw new ApiError(400, '邮箱格式不正确')
-    }
-
-    // 查找用户
-    const user = await User.findOne({ email }).select('+password')
-    if (!user) {
-      throw new ApiError(404, '该邮箱地址未注册')
-    }
-
-    // 检查新密码是否与当前密码相同
-    const isSamePassword = await bcrypt.compare(newPassword, user.password)
-    if (isSamePassword) {
-      throw new ApiError(400, '新密码不能与当前密码相同')
-    }
-
-    // 加密新密码
-    const saltRounds = 10
-    const hashedNewPassword = await bcrypt.hash(newPassword, saltRounds)
-
-    // 更新密码
-    await User.findByIdAndUpdate(user._id, { 
-      password: hashedNewPassword 
-    })
-
-    res.json({
-      success: true,
-      message: '密码重置成功'
-    })
-  } catch (error) {
-    next(error)
-  }
-})
+// 安全说明：原公开的 /reset-password 仅凭邮箱即可重置任意账号密码（无邮箱验证），已移除。
+// 密码变更请使用上方需要登录并校验当前密码的 PUT /password。
 
 // 获取当前用户的评论
 router.get('/comments', auth, async (req, res, next) => {
@@ -315,7 +273,11 @@ router.put('/comments/:id', auth, async (req, res, next) => {
     }
 
     if (isPublic !== undefined) {
-      comment.isPublic = isPublic
+      const nextPublic = isPublic === true || isPublic === 'true'
+      if (nextPublic && req.user.role !== 'admin') {
+        throw new ApiError(403, '恢复公开评论需管理员审核')
+      }
+      comment.isPublic = nextPublic
     }
 
     await comment.save()
