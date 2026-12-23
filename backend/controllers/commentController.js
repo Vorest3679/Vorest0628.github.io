@@ -30,36 +30,34 @@ exports.getAllComments = async (req, res, next) => {
 
     const query = {}
 
-    // 处理isPublic参数
-    if (isPublic === 'true') {
-      query.isPublic = true
-    } else if (isPublic === 'false') {
-      // 显示私有评论
-      query.isPublic = false
-      // 只有管理员或评论作者可以看到私有评论
-      if (req.user && req.user.role === 'admin') {
-        // 管理员可以看到所有私有评论，不需要额外过滤
-        // 保持 isPublic: false 条件
+    // 处理isPublic参数（严格分支，任何非标准值对非管理员都回落到公开评论）
+    const isAdmin = req.user && req.user.role === 'admin'
+    if (isPublic === 'false') {
+      if (isAdmin) {
+        query.isPublic = false
       } else if (req.user) {
-        // 普通用户只能看到自己的私有评论
+        query.isPublic = false
         query.author = req.user.id
       } else {
-        // 未登录用户不能看到私有评论，返回空结果
-        query._id = null // 确保查询不到任何结果
+        query._id = null
       }
+    } else if (isPublic === 'true' || !isAdmin) {
+      query.isPublic = true
     }
 
-    // 如果指定了targetType，添加到查询条件
-    if (targetType) {
-      query.targetType = targetType
+    // 如果指定了targetType，添加到查询条件（仅接受字符串，防 NoSQL 注入）
+    if (typeof targetType === 'string' && targetType) {
+      query.targetType = targetType.slice(0, 50)
     }
 
-    const limit = Math.min(parseInt(pageSize), 100) // 最大100条
-    const skip = (parseInt(page) - 1) * limit
+    const currentPage = Math.max(parseInt(page, 10) || 1, 1)
+    const limit = Math.min(Math.max(parseInt(pageSize, 10) || 10, 1), 100)
+    const skip = (currentPage - 1) * limit
+    const sortField = sortBy === 'likeCount' ? 'likeCount' : 'createdAt'
 
     const comments = await Comment.find(query)
       .populate('author', 'username avatar')
-      .sort({ [sortBy]: order === 'desc' ? -1 : 1 })
+      .sort({ [sortField]: order === 'desc' ? -1 : 1 })
       .limit(limit)
       .skip(skip)
 
@@ -215,17 +213,17 @@ exports.createComment = async (req, res, next) => {
       throw new ApiError(401, '请先登录后再发表评论')
     }
 
-    if (!content || content.trim().length === 0) {
-      throw new ApiError(400, '评论内容不能为空')
+    if (typeof content !== 'string' || content.trim().length === 0 || content.trim().length > 2000) {
+      throw new ApiError(400, '评论内容需为1-2000个字符')
     }
 
     const commentData = {
       targetId,
-      targetType,
+      targetType: typeof targetType === 'string' ? targetType : undefined,
       content: content.trim(),
       parentComment: parentComment || null,
       author: req.user.id,
-      isPublic: isPublic !== undefined ? isPublic : true // 使用前端传递的值，默认为true
+      isPublic: req.user.role === 'admin' && typeof isPublic === 'boolean' ? isPublic : isPublic !== false
     }
     
     // TODO: 验证 targetId 和 targetType 对应的资源是否存在
@@ -266,14 +264,19 @@ exports.updateComment = async (req, res, next) => {
     const { content, isPublic } = req.body
 
     if (content !== undefined) {
-      if (!content || content.trim().length === 0) {
-        throw new ApiError(400, '评论内容不能为空')
+      if (typeof content !== 'string' || content.trim().length === 0 || content.trim().length > 2000) {
+        throw new ApiError(400, '评论内容需为1-2000个字符')
       }
       comment.content = content.trim()
     }
 
     if (isPublic !== undefined) {
-      comment.isPublic = isPublic
+      const nextPublic = isPublic === true || isPublic === 'true'
+      if (nextPublic && !isAdmin) {
+        // 作者可自行将公开评论设为私有，但恢复公开须由管理员审核操作，防止绕过隐藏
+        throw new ApiError(403, '恢复公开评论需管理员审核')
+      }
+      comment.isPublic = nextPublic
     }
 
     await comment.save()
