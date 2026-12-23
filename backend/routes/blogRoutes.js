@@ -22,7 +22,7 @@ const { auth, checkRole, optionalAuth } = require('../middleware/auth')
  * /api/blogs/:id 删除博客 delete (需要登录)
  */
 // 公开路由 - 不需要认证
-router.get('/', blogController.getBlogs) // 获取博客列表
+router.get('/', optionalAuth, blogController.getBlogs) // 获取博客列表
 router.get('/categories', blogController.getCategories) // 获取分类列表
 
 // 管理员专用路由 - 必须放在动态路由之前
@@ -33,13 +33,13 @@ router.post('/:id/like', auth, blogController.likeBlog) // 点赞博客
 router.delete('/:id/like', auth, blogController.unlikeBlog) // 取消点赞博客
 router.get('/:id/like-status', optionalAuth, blogController.checkBlogLikeStatus) // 检查点赞状态
 
-// 动态路由 - 放在最后
-router.get('/:id', blogController.getBlogById) // 获取博客详情
+// 动态路由 - 放在最后（支持管理员/作者凭 token 预览草稿）
+router.get('/:id', optionalAuth, blogController.getBlogById) // 获取博客详情
 
-// 需要认证的路由 - 需要用户登录
+// 需要认证的路由 - 博客增删改仅限管理员
 router.use(auth) // 应用认证中间件
-router.post('/', blogController.createBlog) // 创建博客
-router.put('/:id', blogController.updateBlog) // 更新博客
-router.delete('/:id', blogController.deleteBlog) // 删除博客
+router.post('/', checkRole('admin'), blogController.createBlog) // 创建博客（仅管理员）
+router.put('/:id', checkRole('admin'), blogController.updateBlog) // 更新博客
+router.delete('/:id', checkRole('admin'), blogController.deleteBlog) // 删除博客
 
 module.exports = router 

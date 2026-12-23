@@ -35,36 +35,40 @@ highlightKeywords 高亮搜索关键词
  * - tag: 标签
  * - search: 搜索关键词
  */
+const PUBLIC_BLOG_STATUSES = ['published', 'pinned']
+const ALL_BLOG_STATUSES = ['draft', 'published', 'pinned']
+
 exports.getBlogs = async (req, res, next) => {
   try {
-    // 解析分页参数
-    const page = parseInt(req.query.page) || 1
-    const pageSize = parseInt(req.query.pageSize) || 10
-    const status = req.query.status
+    // 解析分页参数（限制上限，防止超大分页拖垮数据库）
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1)
+    const pageSize = Math.min(Math.max(parseInt(req.query.pageSize, 10) || 10, 1), 100)
+    const isAdmin = req.user && req.user.role === 'admin'
+    const rawStatus = typeof req.query.status === 'string' ? req.query.status : ''
+    const status = isAdmin && ALL_BLOG_STATUSES.includes(rawStatus) ? rawStatus : ''
 
-    // 构建查询条件
+    // 构建查询条件（非管理员强制只查公开状态，防止草稿泄露及 NoSQL 操作符注入）
     const query = {}
-    
-    // 如果指定了状态，则查询指定状态；否则查询已发布和置顶的文章
+
     if (status) {
       query.status = status
     } else {
-      query.status = { $in: ['published', 'pinned'] }
+      query.status = { $in: PUBLIC_BLOG_STATUSES }
     }
-    
-    if (req.query.category) {
-      query.category = req.query.category
+
+    if (typeof req.query.category === 'string' && req.query.category) {
+      query.category = req.query.category.slice(0, 50)
     }
-    if (req.query.tag) {
-      query.tags = req.query.tag
+    if (typeof req.query.tag === 'string' && req.query.tag) {
+      query.tags = req.query.tag.slice(0, 50)
     }
-    if (req.query.search) {
-      query.$text = { $search: req.query.search }
+    if (typeof req.query.search === 'string' && req.query.search.trim()) {
+      query.$text = { $search: req.query.search.slice(0, 100) }
     }
 
     // 构建排序条件：置顶文章优先（按pinnedPriority降序），然后按创建时间降序
     const sortQuery = {}
-    if (!status || status === 'published' || status === 'pinned') {
+    if (!status || PUBLIC_BLOG_STATUSES.includes(status)) {
       // 如果查询已发布或置顶状态，则按置顶优先级和时间排序
       sortQuery.pinnedPriority = -1
       sortQuery.createdAt = -1
@@ -126,6 +130,13 @@ exports.getBlogById = async (req, res, next) => {
       throw new ApiError(404, '博客不存在')
     }
 
+    // 草稿等非公开文章仅管理员或作者本人可见
+    const isAdmin = req.user && req.user.role === 'admin'
+    const isAuthor = req.user && blog.author && blog.author.toString() === String(req.user.id)
+    if (!PUBLIC_BLOG_STATUSES.includes(blog.status) && !isAdmin && !isAuthor) {
+      throw new ApiError(404, '博客不存在')
+    }
+
     // 增加浏览次数
     blog.viewCount += 1
     await blog.save()
@@ -167,17 +178,22 @@ exports.getBlogById = async (req, res, next) => {
  */
 exports.createBlog = async (req, res, next) => {
   try {
-    // 构建博客数据
-    const status = req.body.status || 'draft'
+    if (!req.user || req.user.role !== 'admin') {
+      throw new ApiError(403, '没有权限发布博客')
+    }
+
+    // 构建博客数据（状态白名单校验）
+    const requestedStatus = typeof req.body.status === 'string' ? req.body.status : 'draft'
+    const status = ALL_BLOG_STATUSES.includes(requestedStatus) ? requestedStatus : 'draft'
     const blogData = {
       title: req.body.title,
       excerpt: req.body.excerpt,
       content: req.body.content,
       category: req.body.category,
-      tags: req.body.tags || [],
+      tags: Array.isArray(req.body.tags) ? req.body.tags.filter(t => typeof t === 'string').slice(0, 20) : [],
       status,
       pinnedPriority: status === 'pinned' ? 1 : 0,
-      coverImage: req.body.coverImage || '',
+      coverImage: typeof req.body.coverImage === 'string' ? req.body.coverImage : '',
       author: req.user.id
     }
 
@@ -213,7 +229,6 @@ exports.createBlog = async (req, res, next) => {
 exports.updateBlog = async (req, res, next) => {
   try {
     const { id } = req.params
-    const updateData = req.body
 
     // 查找现有的博客
     const existingBlog = await Blog.findById(id)
@@ -226,9 +241,20 @@ exports.updateBlog = async (req, res, next) => {
       throw new ApiError(403, '没有权限修改此博客')
     }
 
-    // 处理置顶优先级
-    if (updateData.status) {
-      updateData.pinnedPriority = updateData.status === 'pinned' ? 1 : 0
+    // 仅允许更新白名单字段，避免覆盖 author / _id 等敏感字段
+    const updateData = {}
+    for (const field of ['title', 'excerpt', 'content', 'category', 'coverImage']) {
+      if (req.body[field] !== undefined) updateData[field] = req.body[field]
+    }
+    if (Array.isArray(req.body.tags)) {
+      updateData.tags = req.body.tags.filter(t => typeof t === 'string').slice(0, 20)
+    }
+    if (req.body.status !== undefined) {
+      if (!ALL_BLOG_STATUSES.includes(req.body.status)) {
+        throw new ApiError(400, '无效的博客状态')
+      }
+      updateData.status = req.body.status
+      updateData.pinnedPriority = req.body.status === 'pinned' ? 1 : 0
     }
 
     // 将更新数据合并到现有博客对象
