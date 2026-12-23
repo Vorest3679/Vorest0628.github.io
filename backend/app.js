@@ -206,13 +206,12 @@ app.use((err, req, res, next) => {
   console.error('📍 请求路径:', req.path)
   console.error('🔍 错误详情:', err.stack)
   
-  // 如果是Vercel环境，返回更详细的错误信息
+  // 如果是Vercel环境，仅返回通用错误信息，避免泄露服务器堆栈与内部路径
   if (isVercel) {
-    res.status(500).json({
+    const isOperational = err && err.isOperational === true && err.statusCode
+    res.status(isOperational ? err.statusCode : 500).json({
       success: false,
-      message: '服务器内部错误',
-      error: err.message,
-      stack: err.stack,
+      message: isOperational ? err.message : '服务器内部错误',
       path: req.path
     })
   } else {

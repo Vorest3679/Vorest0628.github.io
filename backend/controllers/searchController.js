@@ -23,9 +23,11 @@ highlightKeywords 高亮搜索关键词
  * @param {Object} res - 响应对象
  * @param {Function} next - 下一个中间件函数
  */
+const escapeRegExp = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, (ch) => '\\' + ch);
+
 exports.searchAll = async (req, res, next) => {
   try {
-    const searchTerm = req.query.q;
+    const searchTerm = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 80) : '';
     if (!searchTerm) {
       return res.json({ 
         success: true, 
@@ -34,9 +36,9 @@ exports.searchAll = async (req, res, next) => {
       });
     }
 
-    const page = parseInt(req.query.page) || 1;
-    const pageSize = parseInt(req.query.pageSize) || 10;
-    const type = req.query.type; // 'blog', 'document', 或不指定表示搜索全部
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const pageSize = Math.min(Math.max(parseInt(req.query.pageSize, 10) || 10, 1), 50);
+    const type = typeof req.query.type === 'string' ? req.query.type : undefined;
 
     let blogResults = [];
     let documentResults = [];
@@ -114,14 +116,15 @@ async function searchBlogs(searchTerm) {
     
     // 如果文本搜索结果较少，补充正则搜索
     if (blogs.length < 10) {
+      const escapedTerm = escapeRegExp(searchTerm);
       const regexSearchQuery = {
         ...baseQuery,
         $or: [
-          { title: { $regex: searchTerm, $options: 'i' } },
-          { content: { $regex: searchTerm, $options: 'i' } },
-          { excerpt: { $regex: searchTerm, $options: 'i' } },
-          { category: { $regex: searchTerm, $options: 'i' } },
-          { tags: { $in: [new RegExp(searchTerm, 'i')] } }
+          { title: { $regex: escapedTerm, $options: 'i' } },
+          { content: { $regex: escapedTerm, $options: 'i' } },
+          { excerpt: { $regex: escapedTerm, $options: 'i' } },
+          { category: { $regex: escapedTerm, $options: 'i' } },
+          { tags: { $in: [new RegExp(escapedTerm, 'i')] } }
         ]
       };
       
@@ -220,13 +223,14 @@ async function searchDocuments(searchTerm, user) {
     
     // 如果文本搜索结果较少，补充正则搜索
     if (documents.length < 10) {
+      const escapedTerm = escapeRegExp(searchTerm);
       const regexSearchQuery = {
         ...baseQuery,
         $or: [
-          { title: { $regex: searchTerm, $options: 'i' } },
-          { description: { $regex: searchTerm, $options: 'i' } },
-          { category: { $regex: searchTerm, $options: 'i' } },
-          { secondaryTags: { $in: [new RegExp(searchTerm, 'i')] } }
+          { title: { $regex: escapedTerm, $options: 'i' } },
+          { description: { $regex: escapedTerm, $options: 'i' } },
+          { category: { $regex: escapedTerm, $options: 'i' } },
+          { secondaryTags: { $in: [new RegExp(escapedTerm, 'i')] } }
         ]
       };
       

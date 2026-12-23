@@ -37,9 +37,13 @@ const errorHandler = (err, req, res, next) => {
     error = new ApiError(400, message)
   }
 
-  res.status(error.statusCode || 500).json({
+  // 非业务错误（非主动抛出的 ApiError）不向客户端泄露内部错误细节
+  const isOperational = err instanceof ApiError || err.isOperational === true || error instanceof ApiError
+  const statusCode = error.statusCode || (isOperational ? err.statusCode : 500) || 500
+
+  res.status(statusCode).json({
     success: false,
-    message: error.message || '服务器内部错误',
+    message: isOperational ? (error.message || '请求处理失败') : '服务器内部错误',
     stack: process.env.NODE_ENV === 'development' ? err.stack : undefined
   })
 }
