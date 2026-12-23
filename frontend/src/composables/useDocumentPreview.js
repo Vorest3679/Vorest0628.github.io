@@ -1,7 +1,15 @@
 import { ref, computed } from 'vue'
 import mammoth from 'mammoth'
+import DOMPurify from 'dompurify'
 import { useVueOffice } from './useVueOffice'
 import { createMarkdownRenderer } from '@/utils/markdown'
+
+const escapeHtml = (value) => String(value ?? '')
+  .replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;')
+  .replace(/'/g, '&#39;')
 
 /*
 useDocumentPreview输出函数一览：
@@ -112,7 +120,7 @@ export function useDocumentPreview() {
           <div class="docx-preview-container">
             <div class="docx-content">
               <div class="docx-inner-content">
-                ${result.value}
+                ${DOMPurify.sanitize(result.value)}
               </div>
             </div>
           </div>
@@ -143,7 +151,7 @@ export function useDocumentPreview() {
       previewContent.value = `
         <div class="markdown-preview-container">
           <div class="markdown-content">
-            ${htmlContent}
+            ${DOMPurify.sanitize(htmlContent)}
           </div>
         </div>
       `
@@ -163,7 +171,7 @@ export function useDocumentPreview() {
       const text = await blob.text()
       previewContent.value = `
         <div class="text-preview-container">
-          <pre class="text-content">${text}</pre>
+          <pre class="text-content">${escapeHtml(text)}</pre>
         </div>
       `
       previewType.value = 'html'
@@ -320,7 +328,7 @@ export function useDocumentPreview() {
       <div class="unsupported-preview">
         <div class="unsupported-icon">📄</div>
         <h3>暂不支持预览</h3>
-        <p>${fileType.toUpperCase()} 格式的文档暂不支持在线预览</p>
+        <p>${escapeHtml(fileType.toUpperCase())} 格式的文档暂不支持在线预览</p>
         <p class="suggestion">建议下载文档到本地查看完整内容</p>
       </div>
     `

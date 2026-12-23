@@ -62,21 +62,21 @@ const createUpload = (uploadPath, allowedTypes, maxSize = 10 * 1024 * 1024) => {
 // 图片上传配置
 const imageUpload = createUpload(
   'uploads/gallery/',
-  /jpeg|jpg|png|gif|webp/,
+  /^\.(?:jpe?g|png|gif|webp)$/i,
   10 * 1024 * 1024 // 10MB
 )
 
 // 文档上传配置
 const documentUpload = createUpload(
   'uploads/documents/',
-  /pdf|doc|docx|ppt|pptx|xls|xlsx|txt|md/,
+  /^\.(?:pdf|docx?|pptx?|xlsx?|txt|md)$/i,
   50 * 1024 * 1024 // 50MB
 )
 
 // 头像上传配置
 const avatarUpload = createUpload(
   'uploads/avatars/',
-  /jpeg|jpg|png/,
+  /^\.(?:jpe?g|png)$/i,
   2 * 1024 * 1024 // 2MB
 )
 

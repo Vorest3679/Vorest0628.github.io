@@ -112,7 +112,7 @@ class DocumentConverter {
       
       const child = spawn('soffice', args, {
         stdio: ['ignore', 'pipe', 'pipe'],
-        shell: true
+        shell: false
       })
       
       let stdout = ''

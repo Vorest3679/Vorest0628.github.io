@@ -198,10 +198,11 @@ router.get('/users', auth, checkRole('admin'), async (req, res, next) => {
     
     // 构建查询条件
     const query = {}
-    if (search) {
+    if (search && typeof search === 'string') {
+      const escaped = search.slice(0, 50).replace(/[.*+?^${}()|[\]\\]/g, (ch) => '\\' + ch)
       query.$or = [
-        { username: { $regex: search, $options: 'i' } },
-        { email: { $regex: search, $options: 'i' } }
+        { username: { $regex: escaped, $options: 'i' } },
+        { email: { $regex: escaped, $options: 'i' } }
       ]
     }
     if (role) {
@@ -273,6 +274,7 @@ router.put('/users/:id/role', auth, checkRole('admin'), async (req, res, next) =
       const bcrypt = require('bcryptjs')
       const saltRounds = 10
       updateData.password = await bcrypt.hash(password.trim(), saltRounds)
+      updateData.passwordChangedAt = new Date()
     }
 
     // 验证邮箱唯一性（如果更新了邮箱）
@@ -830,11 +832,21 @@ router.get('/documents', auth, checkRole('admin'), async (req, res, next) => {
   }
 })
 
+// 文档允许写入的业务字段白名单（filePath 仅由上传流程生成，禁止通过 body 覆盖）
+const pickDocumentFields = (body) => {
+  const allowed = ['title', 'description', 'content', 'fileSize', 'type', 'category', 'secondaryTags', 'tags', 'isPublic', 'status']
+  const data = {}
+  for (const key of allowed) {
+    if (body[key] !== undefined) data[key] = body[key]
+  }
+  return data
+}
+
 // 创建文档
 router.post('/documents', auth, checkRole('admin'), async (req, res, next) => {
   try {
     const documentData = {
-      ...req.body,
+      ...pickDocumentFields(req.body),
       author: req.user.username
     }
     
@@ -855,7 +867,7 @@ router.post('/documents', auth, checkRole('admin'), async (req, res, next) => {
 router.put('/documents/:id', auth, checkRole('admin'), async (req, res, next) => {
   try {
     const { id } = req.params
-    const updateData = req.body
+    const updateData = pickDocumentFields(req.body)
     
     const document = await Document.findByIdAndUpdate(id, updateData, { new: true })
     

@@ -17,52 +17,89 @@ toggleDocumentPublic 切换文档公开状态
 uploadDocument 上传文档
 */
 
+const nodePath = require('path')
 const Document = require('../models/Document')
 const { ApiError, catchAsync } = require('../utils/error')
 const { documentUpload } = require('../utils/fileUpload')
 const { uploadBuffer, deleteStoredFile } = require('../utils/storage')
 
+const UPLOADS_ROOT = nodePath.resolve(__dirname, '..', 'uploads')
+const PUBLIC_DOCUMENT_STATUSES = ['published', 'pinned']
+const ALL_DOCUMENT_STATUSES = ['draft', 'published', 'pinned']
+
+// 非管理员只能访问「已公开(isPublic=true) 且已发布/置顶」的文档
+const canViewDocument = (doc, user) => {
+  if (user && user.role === 'admin') return true
+  return Boolean(doc && doc.isPublic === true && PUBLIC_DOCUMENT_STATUSES.includes(doc.status))
+}
+
+// 将数据库中的文档路径解析为本地绝对路径，并强制限制在 uploads 目录内（防路径遍历）
+const resolveLocalDocumentPath = (rawFilePath) => {
+  const value = String(rawFilePath || '')
+  if (!value || value.startsWith('http')) return ''
+  let absPath
+  if (value.startsWith('/uploads/')) {
+    absPath = nodePath.resolve(UPLOADS_ROOT, value.slice('/uploads/'.length))
+  } else if (value.startsWith('uploads/')) {
+    absPath = nodePath.resolve(UPLOADS_ROOT, value.slice('uploads/'.length))
+  } else if (value.startsWith('documents/')) {
+    absPath = nodePath.resolve(UPLOADS_ROOT, value)
+  } else {
+    absPath = nodePath.resolve(UPLOADS_ROOT, 'documents', value)
+  }
+  if (!absPath.startsWith(UPLOADS_ROOT + nodePath.sep)) return ''
+  return absPath
+}
+
+const escapeHtml = (value) => String(value ?? '')
+  .replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;')
+  .replace(/'/g, '&#39;')
+
+// 清理文件名中可能破坏 HTTP 响应头的字符（引号、换行、控制字符）
+const sanitizeHeaderFilename = (value) => String(value ?? '').replace(/["\r\n\x00-\x1f]/g, '_').slice(0, 100)
+
 // 获取文档列表
 exports.getDocuments = async (req, res, next) => {
   try {
-    const { page = 1, limit = 10, category, search, type, status } = req.query
-    
+    const { category, search, type, status } = req.query
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1)
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 10, 1), 100)
+    const isAdmin = req.user && req.user.role === 'admin'
+    const rawStatus = typeof status === 'string' ? status : ''
+
     const query = {}
 
-    // 状态过滤 - 如果指定了status参数，则使用它
-    if (status) {
-      query.status = status
-      // 如果不是管理员但查询特定状态，仍需要确保文档是公开的
-      if ((!req.user || req.user.role !== 'admin') && (status === 'published' || status === 'pinned')) {
-        query.isPublic = true
+    // 状态过滤：非管理员无论传什么 status 参数，都只能查公开且已发布/置顶的记录
+    if (isAdmin) {
+      if (ALL_DOCUMENT_STATUSES.includes(rawStatus)) {
+        query.status = rawStatus
       }
     } else {
-      // 角色访问控制
-      // 如果用户不是管理员，则只显示公开的、已发布的或置顶的文档
-      if (!req.user || req.user.role !== 'admin') {
-        query.isPublic = true
-        query.status = { $in: ['published', 'pinned'] }
-      }
+      query.isPublic = true
+      query.status = PUBLIC_DOCUMENT_STATUSES.includes(rawStatus) ? rawStatus : { $in: PUBLIC_DOCUMENT_STATUSES }
     }
-    
-    // 分类过滤
-    if (category && category !== '全部') {
-      query.category = category
+
+    // 分类过滤（仅接受字符串，防 NoSQL 操作符注入）
+    if (typeof category === 'string' && category && category !== '全部') {
+      query.category = category.slice(0, 50)
     }
-    
+
     // 类型过滤
-    if (type && type !== '全部') {
-      query.type = type
+    if (typeof type === 'string' && type && type !== '全部') {
+      query.type = type.slice(0, 20)
     }
-    
+
     // 搜索功能
-    if (search) {
-      query.$text = { $search: search }
+    if (typeof search === 'string' && search.trim()) {
+      query.$text = { $search: search.slice(0, 100) }
     }
 
     const documents = await Document.find(query)
       .sort({ pinnedPriority: -1, date: -1 })
-      .limit(limit * 1)
+      .limit(limit)
       .skip((page - 1) * limit)
 
     const total = await Document.countDocuments(query)
@@ -71,8 +108,8 @@ exports.getDocuments = async (req, res, next) => {
       success: true,
       data: documents,
       pagination: {
-        current: parseInt(page),
-        pageSize: parseInt(limit),
+        current: page,
+        pageSize: limit,
         total,
         pages: Math.ceil(total / limit)
       }
@@ -91,8 +128,7 @@ exports.getDocumentById = async (req, res, next) => {
       throw new ApiError(404, '文档不存在');
     }
 
-    const isAdmin = req.user && req.user.role === 'admin';
-    if (!isAdmin && (document.status !== 'published')) {
+    if (!canViewDocument(document, req.user)) {
       throw new ApiError(404, '文档不存在或未发布');
     }
 
@@ -350,23 +386,24 @@ exports.getDocumentContent = async (req, res, next) => {
       throw new ApiError(404, '文档不存在')
     }
     
-    // 检查用户权限
-    const isAdmin = req.user && req.user.role === 'admin'
-    if (!isAdmin && (document.status !== 'published')) {
+    // 检查用户权限（非公开或未发布文档禁止访问）
+    if (!canViewDocument(document, req.user)) {
       throw new ApiError(403, '您没有权限预览此文档')
     }
-    
+
     // 检查是否是Vercel Blob URL
     if (document.filePath.startsWith('https://')) {
       // 对于Vercel Blob存储，直接返回重定向
       return res.redirect(document.filePath)
     }
-    
-    // 本地文件处理
-    const path = require('path')
+
+    // 本地文件处理（强制限制在 uploads 目录内）
     const fs = require('fs')
-    const filePath = path.join(__dirname, '..', document.filePath)
-    
+    const filePath = resolveLocalDocumentPath(document.filePath)
+    if (!filePath) {
+      throw new ApiError(400, '文件路径无效')
+    }
+
     if (!fs.existsSync(filePath)) {
       throw new ApiError(404, '文件不存在')
     }
@@ -374,7 +411,7 @@ exports.getDocumentContent = async (req, res, next) => {
     // 设置正确的Content-Type
     const contentType = getContentType(document.type)
     res.setHeader('Content-Type', contentType)
-    res.setHeader('Content-Disposition', `inline; filename="${document.title}"`)
+    res.setHeader('Content-Disposition', `inline; filename="${sanitizeHeaderFilename(document.title)}"`)
     
     // 流式传输文件
     const fileStream = fs.createReadStream(filePath)
@@ -409,9 +446,8 @@ exports.previewDocument = async (req, res, next) => {
       throw new ApiError(404, '文档不存在');
     }
 
-    // 检查用户权限
-    const isAdmin = req.user && req.user.role === 'admin';
-    if (!isAdmin && (document.status !== 'published')) {
+    // 检查用户权限（非公开或未发布文档禁止预览）
+    if (!canViewDocument(document, req.user)) {
       throw new ApiError(403, '您没有权限预览此文档');
     }
 
@@ -464,7 +500,7 @@ exports.previewDocument = async (req, res, next) => {
               <html>
               <head>
                 <meta charset="utf-8">
-                <title>${document.title} - PowerPoint预览</title>
+                <title>${escapeHtml(document.title)} - PowerPoint预览</title>
                 <style>
                   body {
                     font-family: 'Microsoft YaHei', Arial, sans-serif;
@@ -560,9 +596,9 @@ exports.previewDocument = async (req, res, next) => {
               </head>
               <body>
                 <div class="header">
-                  <h1>${document.title}</h1>
+                  <h1>${escapeHtml(document.title)}</h1>
                   <div class="meta">
-                    文档类型: PowerPoint | 作者: ${document.author} | 大小: ${document.formattedSize || '未知'}
+                    文档类型: PowerPoint | 作者: ${escapeHtml(document.author)} | 大小: ${escapeHtml(document.formattedSize || '未知')}
                   </div>
                 </div>
                 
@@ -594,7 +630,7 @@ exports.previewDocument = async (req, res, next) => {
                 </div>
                 
                 <script>
-                  const fileUrl = encodeURIComponent('${document.filePath}');
+                  const fileUrl = encodeURIComponent(${JSON.stringify(String(document.filePath || '')).replace(/</g, '\\u003c')});
                   
                   function previewWithOfficeOnline() {
                     const viewerUrl = \`https://view.officeapps.live.com/op/embed.aspx?src=\${fileUrl}\`;
@@ -629,14 +665,10 @@ exports.previewDocument = async (req, res, next) => {
       }
     }
     
-    // 本地文件处理（向后兼容）
-    let filePath
-    if (document.filePath.startsWith('/uploads/')) {
-      filePath = path.join(__dirname, '..', document.filePath.substring(1))
-    } else if (document.filePath.startsWith('uploads/')) {
-      filePath = path.join(__dirname, '..', document.filePath)
-    } else {
-      filePath = path.join(__dirname, '..', 'uploads', 'documents', document.filePath)
+    // 本地文件处理（向后兼容，强制限制在 uploads 目录内）
+    const filePath = resolveLocalDocumentPath(document.filePath)
+    if (!filePath) {
+      throw new ApiError(400, '文件路径无效')
     }
     
     console.log('📁 本地文档文件路径:', document.filePath)
@@ -677,7 +709,7 @@ exports.previewDocument = async (req, res, next) => {
           <html>
           <head>
             <meta charset="utf-8">
-            <title>${document.title} - PowerPoint预览</title>
+            <title>${escapeHtml(document.title)} - PowerPoint预览</title>
             <style>
               body {
                 font-family: 'Microsoft YaHei', Arial, sans-serif;
@@ -742,7 +774,7 @@ exports.previewDocument = async (req, res, next) => {
           <body>
             <div class="preview-container">
               <div class="icon">📄</div>
-              <h1>${document.title}</h1>
+              <h1>${escapeHtml(document.title)}</h1>
               <div class="message">
                 PowerPoint文档建议下载到本地使用Microsoft PowerPoint或兼容软件查看，以获得最佳的预览体验。
               </div>
@@ -788,9 +820,8 @@ exports.downloadDocument = catchAsync(async (req, res) => {
     throw new ApiError(404, '文档不存在');
   }
 
-  // 检查用户权限
-  const isAdmin = req.user && req.user.role === 'admin';
-  if (!isAdmin && (document.status !== 'published')) {
+  // 检查用户权限（非公开或未发布文档禁止下载）
+  if (!canViewDocument(document, req.user)) {
     throw new ApiError(403, '您没有权限下载此文档');
   }
 
@@ -804,17 +835,11 @@ exports.downloadDocument = catchAsync(async (req, res) => {
     return res.redirect(document.filePath);
   }
 
-  // 兼容旧的本地文件系统路径（如果有的话）
-  const path = require('path');
+  // 兼容旧的本地文件系统路径（限制在 uploads 目录内，防路径遍历）
   const fs = require('fs');
-  
-  let filePath;
-  if (document.filePath.startsWith('/uploads/')) {
-    filePath = path.join(__dirname, '..', document.filePath.substring(1));
-  } else if (document.filePath.startsWith('uploads/')) {
-    filePath = path.join(__dirname, '..', document.filePath);
-  } else {
-    filePath = path.join(__dirname, '..', 'uploads', 'documents', document.filePath);
+  const filePath = resolveLocalDocumentPath(document.filePath);
+  if (!filePath) {
+    throw new ApiError(400, '文件路径无效');
   }
   
   console.log('📁 下载文档文件路径:', document.filePath);
@@ -827,7 +852,7 @@ exports.downloadDocument = catchAsync(async (req, res) => {
   }
 
   // 设置下载响应头
-  const fileName = `${document.title}.${document.type.toLowerCase()}`;
+  const fileName = `${sanitizeHeaderFilename(document.title)}.${document.type.toLowerCase()}`;
   res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(fileName)}"`);
   
   // 发送文件
@@ -843,8 +868,7 @@ exports.recordView = async (req, res, next) => {
       throw new ApiError(404, '文档不存在');
     }
 
-    const isAdmin = req.user && req.user.role === 'admin';
-    if (!isAdmin && (document.status !== 'published')) {
+    if (!canViewDocument(document, req.user)) {
       throw new ApiError(404, '文档不存在或未发布');
     }
 
